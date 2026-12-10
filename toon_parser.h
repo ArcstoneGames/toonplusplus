@@ -165,9 +165,17 @@ public:
     // object keys, numbers by mathematical value.
     bool equals(const Value& other) const;
 
+    // 1-based input line the decoder read this value from; 0 for a value built
+    // in code. For a field it is the line of its key; for a tabular row, the
+    // row's line; for an array or object opened by a header, the header's line.
+    // Not part of equality.
+    size_t line() const { return line_; }
+    void set_line(size_t line) { line_ = line; }
+
 private:
     std::variant<std::monostate, bool, int64_t, double, std::string,
                  std::shared_ptr<Table>, std::shared_ptr<Array>> data_;
+    size_t line_ = 0;
 };
 
 inline bool operator==(const Value& a, const Value& b) { return a.equals(b); }
@@ -606,7 +614,7 @@ public:
         if (text == "[]") {
             take(first);
             no_trailing_content();
-            return Value(std::make_shared<Array>());
+            return located(Value(std::make_shared<Array>()), first);
         }
         if (text[0] == '[' && is_header_line(text)) {
             Header header = parse_header(text, first);
@@ -621,7 +629,7 @@ public:
         }
         auto root = std::make_shared<Table>();
         object_fields(0, *root);
-        return Value(std::move(root));
+        return located(Value(std::move(root)), first);
     }
 
 private:
@@ -651,6 +659,12 @@ private:
 
     [[noreturn]] void fail(size_t index, const std::string& message) const {
         throw Error(message, index < lines_.size() ? lines_[index].number : 0);
+    }
+
+    // Records the input line of a decoded value.
+    Value located(Value value, size_t index) const {
+        value.set_line(index < lines_.size() ? lines_[index].number : 0);
+        return value;
     }
 
     // ---- line preparation (spec section 12) --------------------------------
@@ -818,6 +832,10 @@ private:
     }
 
     Value primitive(std::string_view tok, size_t index) const {
+        return located(primitive_value(tok, index), index);
+    }
+
+    Value primitive_value(std::string_view tok, size_t index) const {
         if (tok.empty()) return Value(std::string());
         if (tok[0] == '"') return Value(unquote(tok, index));
         if (tok == "true") return Value(true);
@@ -1008,9 +1026,9 @@ private:
         if (rest.empty()) {
             auto child = std::make_shared<Table>();
             if (open_scope(c + 1)) object_fields(c + 1, *child);
-            put(table, key, Value(std::move(child)), index);
+            put(table, key, located(Value(std::move(child)), index), index);
         } else if (rest == "[]") {
-            put(table, key, Value(std::make_shared<Array>()), index);
+            put(table, key, located(Value(std::make_shared<Array>()), index), index);
         } else {
             put(table, key, primitive(rest, index), index);
         }
@@ -1026,7 +1044,7 @@ private:
                 table->insert(f.name, row(f.sub, cells, k, index));
             }
         }
-        return Value(std::move(table));
+        return located(Value(std::move(table)), index);
     }
 
     void check_count(const Header& header, size_t count, size_t index, const char* what) const {
@@ -1065,7 +1083,7 @@ private:
             }
             check_count(header, count, index, "entry");
             if (first != npos) check_span(first, last_);
-            return Value(std::move(table));
+            return located(Value(std::move(table)), index);
         }
 
         auto array = std::make_shared<Array>();
@@ -1111,7 +1129,7 @@ private:
             check_count(header, count, index, "item");
         }
         if (first != npos) check_span(first, last_);
-        return Value(std::move(array));
+        return located(Value(std::move(array)), index);
     }
 
     // A list item whose hyphen line stands at depth h (line consumed).
@@ -1119,8 +1137,8 @@ private:
         DepthGuard guard(*this, index);
         std::string_view rest = text.substr(1);
         while (!rest.empty() && rest.front() == ' ') rest.remove_prefix(1);
-        if (rest.empty()) return Value(std::make_shared<Table>());
-        if (rest == "[]") return Value(std::make_shared<Array>());
+        if (rest.empty()) return located(Value(std::make_shared<Table>()), index);
+        if (rest == "[]") return located(Value(std::make_shared<Array>()), index);
 
         size_t colon = find_unquoted(rest, ':');
         if (colon == npos) return primitive(rest, index);
@@ -1138,7 +1156,7 @@ private:
             field(rest, h + 1, *table, index);
         }
         object_fields(h + 1, *table);
-        return Value(std::move(table));
+        return located(Value(std::move(table)), index);
     }
 };
 

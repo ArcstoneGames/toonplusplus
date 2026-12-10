@@ -326,6 +326,48 @@ static void test_mutations(const std::vector<std::string>& seeds) {
     CHECK(accepted > 0);
 }
 
+// Value::line(): the input line each decoded value came from.
+static void test_source_lines() {
+    const std::string text =
+        "# comment\n"
+        "title: Demo\n"
+        "\n"
+        "nested:\n"
+        "  deep: x\n"
+        "  empty: []\n"
+        "tags[2]: a,b\n"
+        "users[2]{id,name}:\n"
+        "  1,Ada\n"
+        "  2,Bob\n"
+        "keyed[1:]{age}:\n"
+        "  alice: 30\n"
+        "items[2]:\n"
+        "  - 7\n"
+        "  - k: v\n"
+        "    m: n\n";
+    Value doc = toon::decode(text);
+    auto root = doc.as_table();
+    CHECK(doc.line() == 2);
+    CHECK(root->get("title").line() == 2);
+    CHECK(root->get("nested").line() == 4);
+    CHECK(root->get("nested").as_table()->get("deep").line() == 5);
+    CHECK(root->get("nested").as_table()->get("empty").line() == 6);
+    CHECK(root->get("tags").line() == 7);
+    CHECK(root->get("tags").as_array()->at(1).line() == 7);
+    CHECK(root->get("users").line() == 8);
+    CHECK(root->get("users").as_array()->at(1).line() == 10);
+    CHECK(root->get("users").as_array()->at(1).as_table()->get("name").line() == 10);
+    CHECK(root->get("keyed").as_table()->get("alice").line() == 12);
+    CHECK(root->get("keyed").as_table()->get("alice").as_table()->get("age").line() == 12);
+    CHECK(root->get("items").as_array()->at(0).line() == 14);
+    CHECK(root->get("items").as_array()->at(1).line() == 15);
+    CHECK(root->get("items").as_array()->at(1).as_table()->get("m").line() == 16);
+    CHECK(toon::decode("\n\n42").line() == 3);
+    CHECK(Value(1).line() == 0);
+    // Lines do not take part in equality.
+    CHECK(toon::decode("a: 1") == toon::decode("\na: 1"));
+}
+
 int main(int argc, char** argv) {
     if (argc < 2) {
         std::printf("usage: toon_tests <fixtures-dir> [example.toon]\n");
@@ -358,6 +400,7 @@ int main(int argc, char** argv) {
         test_roundtrips(documents);
         test_api();
         test_beyond_fixtures();
+        test_source_lines();
         for (const Value& doc : documents) seeds.push_back(toon::encode(doc));
         test_mutations(seeds);
         if (argc > 2) {
